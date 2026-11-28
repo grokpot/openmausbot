@@ -1,0 +1,212 @@
+name: Check Upstream OpenMausBot Version
+
+on:
+  schedule:
+    # Run daily at 09:00 UTC (same time as Dependabot was configured)
+    - cron: '0 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  check-version:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check for new upstream version
+        id: check
+        run: |
+          set -e
+          
+          # Get current version from Dockerfile
+          CURRENT_VERSION=$(grep -oP 'ghcr.io/milind-soni/openmausbot:v\K[0-9.]+' Dockerfile | head -1)
+          echo "Current version: v$CURRENT_VERSION"
+          echo "current_version=$CURRENT_VERSION" >> $GITHUB_OUTPUT
+          
+          # Get latest upstream release
+          LATEST_VERSION=$(curl -sL "https://api.github.com/repos/milind-soni/OpenMausBot/releases/latest" | jq -r '.tag_name' | sed 's/^v//')
+          echo "Latest upstream version: v$LATEST_VERSION"
+          echo "latest_version=$LATEST_VERSION" >> $GITHUB_OUTPUT
+          
+          # Check if update is needed
+          if [ "$CURRENT_VERSION" != "$LATEST_VERSION" ]; then
+            echo "Update available: v$CURRENT_VERSION -> v$LATEST_VERSION"
+            echo "needs_update=true" >> $GITHUB_OUTPUT
+            
+            # Get the image digest for the new version
+            TOKEN=$(curl -s "https://ghcr.io/token?scope=repository:milind-soni/openmausbot:pull" | jq -r .token)
+            DIGEST=$(curl -sfL \
+              -H "Authorization: Bearer $TOKEN" \
+              -H "Accept: application/vnd.oci.image.index.v1+json" \
+              "https://ghcr.io/v2/milind-soni/openmausbot/manifests/v$LATEST_VERSION" \
+              | jq -r '.manifests[] | select(.platform.architecture=="amd64" and .platform.os=="linux") | .digest')
+            
+            if [ -z "$DIGEST" ] || [ "$DIGEST" = "null" ]; then
+              echo "Error: Could not get digest for v$LATEST_VERSION"
+              exit 1
+            fi
+            
+            echo "Digest: $DIGEST"
+            echo "digest=$DIGEST" >> $GITHUB_OUTPUT
+            
+            # Determine if this is a major version bump (for auto-merge eligibility)
+            CURRENT_MAJOR=$(echo "$CURRENT_VERSION" | cut -d. -f1)
+            LATEST_MAJOR=$(echo "$LATEST_VERSION" | cut -d. -f1)
+            
+            if [ "$CURRENT_MAJOR" != "$LATEST_MAJOR" ]; then
+              echo "is_major=true" >> $GITHUB_OUTPUT
+            else
+              echo "is_major=false" >> $GITHUB_OUTPUT
+            fi
+          else
+            echo "Already on latest version"
+            echo "needs_update=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Create pull request
+        if: steps.check.outputs.needs_update == 'true'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const currentVersion = '${{ steps.check.outputs.current_version }}';
+            const latestVersion = '${{ steps.check.outputs.latest_version }}';
+            const digest = '${{ steps.check.outputs.digest }}';
+            const isMajor = '${{ steps.check.outputs.is_major }}' === 'true';
+            
+            // Check if PR already exists
+            const { data: existingPRs } = await github.rest.pulls.list({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              head: `${context.repo.owner}:docker/bump-openmausbot-v${latestVersion}`
+            });
+            
+            if (existingPRs.length > 0) {
+              console.log('PR already exists for this version');
+              return;
+            }
+            
+            // Create a new branch
+            const branchName = `docker/bump-openmausbot-v${latestVersion}`;
+            const { data: ref } = await github.rest.git.getRef({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              ref: 'heads/main'
+            });
+            
+            try {
+              await github.rest.git.createRef({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref: `refs/heads/${branchName}`,
+                sha: ref.object.sha
+              });
+            } catch (error) {
+              if (error.status === 422) {
+                console.log('Branch already exists, using existing branch');
+              } else {
+                throw error;
+              }
+            }
+            
+            // Get current Dockerfile content
+            const { data: currentFile } = await github.rest.repos.getContent({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              path: 'Dockerfile',
+              ref: branchName
+            });
+            
+            // Decode and update Dockerfile
+            const content = Buffer.from(currentFile.content, 'base64').toString();
+            const updatedContent = content
+              .replace(
+                /ghcr\.io\/milind-soni\/openmausbot:v[0-9.]+@sha256:[a-f0-9]+/,
+                `ghcr.io/milind-soni/openmausbot:v${latestVersion}@${digest}`
+              )
+              .replace(
+                /# milind-soni\/OpenMausBot's Dockerfile, tag v[0-9.]+\)/,
+                `# milind-soni/OpenMausBot's Dockerfile, tag v${latestVersion})`
+              );
+            
+            // Also update README version references
+            const { data: readmeFile } = await github.rest.repos.getContent({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              path: 'README.md',
+              ref: branchName
+            });
+            
+            const readmeContent = Buffer.from(readmeFile.content, 'base64').toString();
+            const updatedReadme = readmeContent.replace(
+              /ghcr\.io\/milind-soni\/openmausbot:v[0-9.]+/g,
+              `ghcr.io/milind-soni/openmausbot:v${latestVersion}`
+            ).replace(
+              /ghcr\.io\/onepush-dev\/openmausbot:[0-9.]+/g,
+              `ghcr.io/onepush-dev/openmausbot:${latestVersion}`
+            );
+            
+            // Commit Dockerfile
+            await github.rest.repos.createOrUpdateFileContents({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              path: 'Dockerfile',
+              message: `docker: bump ghcr.io/milind-soni/openmausbot from v${currentVersion} to v${latestVersion}`,
+              content: Buffer.from(updatedContent).toString('base64'),
+              sha: currentFile.sha,
+              branch: branchName
+            });
+            
+            // Get updated branch ref for README commit
+            const { data: updatedRef } = await github.rest.git.getRef({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              ref: `heads/${branchName}`
+            });
+            
+            // Commit README
+            await github.rest.repos.createOrUpdateFileContents({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              path: 'README.md',
+              message: `docs: update version references to v${latestVersion}`,
+              content: Buffer.from(updatedReadme).toString('base64'),
+              sha: readmeFile.sha,
+              branch: branchName
+            });
+            
+            // Create PR
+            const updateType = isMajor ? 'major' : 'minor/patch';
+            const { data: pr } = await github.rest.pulls.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `docker: bump ghcr.io/milind-soni/openmausbot from v${currentVersion} to v${latestVersion}`,
+              head: branchName,
+              base: 'main',
+              body: `Bumps [ghcr.io/milind-soni/openmausbot](https://github.com/milind-soni/OpenMausBot) from v${currentVersion} to v${latestVersion}.
+
+**Update type:** ${updateType}
+
+**Digest:** \`${digest}\`
+
+**Release notes:** https://github.com/milind-soni/OpenMausBot/releases/tag/v${latestVersion}
+
+---
+
+This PR was automatically created by the upstream version checker workflow.${isMajor ? '\n\n⚠️ **This is a major version update and requires manual review before merging.**' : ''}
+`
+            });
+            
+            // Add labels
+            await github.rest.issues.addLabels({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: pr.number,
+              labels: ['dependencies', 'docker']
+            });
+            
+            console.log(`Created PR #${pr.number}: ${pr.html_url}`);
