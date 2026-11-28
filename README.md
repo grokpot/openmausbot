@@ -4,7 +4,7 @@ OpenMausBot — an open-source AI bot team (Claude Code, Codex and API-key engin
 
 [![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/deploy/LxzuVp)
 
-This repo packages the official [milind-soni/OpenMausBot](https://github.com/milind-soni/OpenMausBot) server image (`ghcr.io/milind-soni/openmausbot:v0.1.165`, Apache-2.0) for Railway as `ghcr.io/onepush-dev/openmausbot:0.1.165`.
+This repo packages the official [milind-soni/OpenMausBot](https://github.com/milind-soni/OpenMausBot) server image (`ghcr.io/milind-soni/openmausbot:v0.1.186`, Apache-2.0) for Railway as `ghcr.io/onepush-dev/openmausbot:0.1.186`.
 
 ## What's inside
 
@@ -47,15 +47,17 @@ More devices: **Settings → Remote access** (pairing codes) or visit `/_railway
 
 ## Automated Updates
 
-This repo uses Dependabot to automatically track new releases of the upstream `ghcr.io/milind-soni/openmausbot` image. When a new version is released:
+This repo automatically tracks new releases of the upstream `ghcr.io/milind-soni/openmausbot` image. When a new version is released:
 
-1. **Dependabot** opens a PR daily (checks at 09:00 UTC) with the version bump
+1. **Upstream checker** (`check-upstream-version.yml`) runs daily at 09:00 UTC, checks for new releases, and opens a PR with the version bump
 2. **Build CI** (`build-pr.yml`) builds the Docker image and runs smoke tests
 3. **Auto-merge** (`auto-merge-dependabot.yml`) automatically merges patch/minor updates once the build passes
 4. **Publish** (`publish-ghcr.yml`) builds and publishes the new image to `ghcr.io/onepush-dev/openmausbot` on merge to `main`
 5. **Railway** rebuilds and redeploys your service automatically on the next push to `main`
 
 Major version updates require manual review and are not auto-merged.
+
+> **Note:** This repo uses a custom GitHub Action instead of Dependabot because Dependabot's Docker ecosystem has limitations with GHCR image tracking on forks. The workflow checks the upstream GitHub releases API and opens PRs with the same format and labels that the existing auto-merge workflow expects.
 
 ### Rolling Back
 
@@ -67,6 +69,8 @@ If a version causes issues, revert to a previous version:
 4. Railway will automatically redeploy with the previous version
 
 Or manually edit the `Dockerfile` to pin a specific version and push.
+
+**Important:** Version v0.1.178 introduced a one-way data format upgrade for Vault secrets (up to 64 KiB). Once upgraded to v0.1.178 or later, **you cannot roll back to v0.1.176 or earlier** without restoring a volume backup from before the upgrade. Rolling back to v0.1.177 is still safe. If you need to roll back past v0.1.177, restore your `/data` volume from a backup taken before upgrading to v0.1.178.
 
 ## Notes
 

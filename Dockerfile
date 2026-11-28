@@ -1,5 +1,5 @@
 # OpenMausBot on Railway: the official server image (built by upstream CI from
-# milind-soni/OpenMausBot's Dockerfile, tag v0.1.136) plus what upstream's
+# milind-soni/OpenMausBot's Dockerfile, tag v0.1.186) plus what upstream's
 # compose.yaml adds next to it, folded into one container because Railway
 # services cannot share a network namespace:
 #   - Caddy in front (the compose `caddy` service), on Railway's PORT;
@@ -13,7 +13,7 @@
 FROM caddy:2.10.2 AS edge
 RUN cp /usr/bin/caddy /caddy
 
-FROM ghcr.io/milind-soni/openmausbot:v0.1.165@sha256:3f6288f9b53e24f825cdd1df4c211dcc6bf9dc620c26e8e7af23b15162fa2238
+FROM ghcr.io/milind-soni/openmausbot:v0.1.186@sha256:ae3dc83dd94be934f2e97fcd41f3c05058ed04f00db3916a2c2a76949253b962
 USER root
 RUN apt-get update \
  && apt-get install -y --no-install-recommends tini \
@@ -37,7 +37,7 @@ ENV HOME=/data \
     OMB_ADMIN_USER=admin \
     OMB_DATA_DIR=/data/.openmausbot
 EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=5s --start-period=180s --retries=3 \
   CMD curl -sf "http://127.0.0.1:${PORT:-8080}/api/health" | grep -q openmausbot || exit 1
 # Starts as root only to hand the volume to `maus`; every process then runs as maus.
 ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/usr/local/bin/omb-railway-start"]
