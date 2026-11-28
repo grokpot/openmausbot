@@ -67,7 +67,7 @@ jobs:
             echo "needs_update=false" >> $GITHUB_OUTPUT
           fi
 
-      - name: Create pull request
+      - name: Create pull request and auto-merge
         if: steps.check.outputs.needs_update == 'true'
         uses: actions/github-script@v7
         with:
@@ -210,3 +210,57 @@ This PR was automatically created by the upstream version checker workflow.${isM
             });
             
             console.log(`Created PR #${pr.number}: ${pr.html_url}`);
+            
+            // For non-major updates, wait for CI and auto-merge
+            if (!isMajor) {
+              console.log('Waiting for CI checks to complete before auto-merging...');
+              
+              // Wait for checks to complete (max 15 minutes)
+              const maxWaitMinutes = 15;
+              const checkInterval = 30000; // 30 seconds
+              const maxAttempts = (maxWaitMinutes * 60 * 1000) / checkInterval;
+              
+              for (let i = 0; i < maxAttempts; i++) {
+                // Get latest PR state
+                const { data: prData } = await github.rest.pulls.get({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  pull_number: pr.number
+                });
+                
+                if (prData.mergeable_state === 'blocked') {
+                  console.log('PR is blocked, will not auto-merge');
+                  break;
+                }
+                
+                // Check if all checks have passed
+                const { data: checks } = await github.rest.checks.listForRef({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  ref: prData.head.sha
+                });
+                
+                const allCompleted = checks.check_runs.every(check => check.status === 'completed');
+                const allPassed = checks.check_runs.every(check => 
+                  check.status === 'completed' && 
+                  (check.conclusion === 'success' || check.conclusion === 'skipped')
+                );
+                
+                if (allCompleted && allPassed && prData.mergeable) {
+                  console.log('All checks passed, merging PR');
+                  await github.rest.pulls.merge({
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    pull_number: pr.number,
+                    merge_method: 'squash'
+                  });
+                  console.log(`✅ Successfully merged PR #${pr.number}`);
+                  break;
+                }
+                
+                console.log(`Waiting for checks... (attempt ${i + 1}/${maxAttempts})`);
+                await new Promise(resolve => setTimeout(resolve, checkInterval));
+              }
+            } else {
+              console.log('⚠️ Major version update requires manual review');
+            }
