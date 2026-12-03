@@ -67,8 +67,9 @@ jobs:
             echo "needs_update=false" >> $GITHUB_OUTPUT
           fi
 
-      - name: Create pull request and auto-merge
+      - name: Create pull request
         if: steps.check.outputs.needs_update == 'true'
+        id: create-pr
         uses: actions/github-script@v7
         with:
           script: |
@@ -212,73 +213,51 @@ jobs:
             
             console.log(`Created PR #${pr.number}: ${pr.html_url}`);
             
-            // For non-major updates, wait for CI and auto-merge
             if (!isMajor) {
-              console.log('Waiting for CI checks to complete before auto-merging...');
-              console.log('Note: PRs from GITHUB_TOKEN do not trigger workflows, so checks may remain empty.');
-              
-              // Wait for checks to complete (max 15 minutes)
-              const maxWaitMinutes = 15;
-              const checkInterval = 30000; // 30 seconds
-              const maxAttempts = (maxWaitMinutes * 60 * 1000) / checkInterval;
-              let noChecksAttempts = 0;
-              const maxNoChecksAttempts = 4; // Wait up to 2 minutes for checks to appear
-              
-              for (let i = 0; i < maxAttempts; i++) {
-                // Get latest PR state
-                const { data: prData } = await github.rest.pulls.get({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  pull_number: pr.number
-                });
-                
-                if (prData.mergeable_state === 'blocked') {
-                  console.log('PR is blocked, will not auto-merge');
-                  break;
-                }
-                
-                // Check if all checks have passed
-                const { data: checks } = await github.rest.checks.listForRef({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  ref: prData.head.sha
-                });
-                
-                // Handle empty check_runs (PRs from GITHUB_TOKEN don't trigger workflows)
-                if (checks.check_runs.length === 0) {
-                  noChecksAttempts++;
-                  if (noChecksAttempts >= maxNoChecksAttempts) {
-                    console.log('No checks found after waiting. This is expected for PRs opened with GITHUB_TOKEN.');
-                    console.log('PR will not be auto-merged. Please manually review and merge.');
-                    break;
-                  }
-                  console.log(`No checks found yet (attempt ${noChecksAttempts}/${maxNoChecksAttempts}), waiting...`);
-                  await new Promise(resolve => setTimeout(resolve, checkInterval));
-                  continue;
-                }
-                
-                const allCompleted = checks.check_runs.every(check => check.status === 'completed');
-                const allPassed = checks.check_runs.every(check => 
-                  check.status === 'completed' && 
-                  (check.conclusion === 'success' || check.conclusion === 'skipped')
-                );
-                
-                if (allCompleted && allPassed && prData.mergeable) {
-                  console.log('All checks passed, merging PR');
-                  await github.rest.pulls.merge({
-                    owner: context.repo.owner,
-                    repo: context.repo.repo,
-                    pull_number: pr.number,
-                    merge_method: 'squash'
-                  });
-                  console.log(`✅ Successfully merged PR #${pr.number}`);
-                  break;
-                }
-                
-                console.log(`Waiting for checks... (attempt ${i + 1}/${maxAttempts})`);
-                console.log(`Check runs: ${checks.check_runs.length}, Completed: ${allCompleted}, Passed: ${allPassed}, Mergeable: ${prData.mergeable}`);
-                await new Promise(resolve => setTimeout(resolve, checkInterval));
-              }
+              console.log('Non-major update: will build and auto-merge');
+              return { pr_number: pr.number, branch_name: branchName };
             } else {
               console.log('⚠️ Major version update requires manual review');
+              return {};
+            }
+
+      - name: Build and verify Docker image
+        if: steps.check.outputs.needs_update == 'true' && steps.check.outputs.is_major == 'false'
+        run: |
+          set -e
+          echo "Building Docker image to verify the update..."
+          docker build -t openmausbot-verify:test .
+          echo "✅ Docker build succeeded"
+
+      - name: Merge PR and cleanup
+        if: steps.check.outputs.needs_update == 'true' && steps.check.outputs.is_major == 'false'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const result = ${{ steps.create-pr.outputs.result }};
+            const prNumber = result.pr_number;
+            const branchName = result.branch_name;
+            
+            console.log(`Merging PR #${prNumber} and deleting branch ${branchName}...`);
+            
+            // Squash-merge the PR
+            await github.rest.pulls.merge({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: prNumber,
+              merge_method: 'squash'
+            });
+            
+            console.log(`✅ Successfully merged PR #${prNumber}`);
+            
+            // Delete the branch
+            try {
+              await github.rest.git.deleteRef({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref: `heads/${branchName}`
+              });
+              console.log(`✅ Deleted branch ${branchName}`);
+            } catch (error) {
+              console.log(`Branch ${branchName} may have been auto-deleted: ${error.message}`);
             }
