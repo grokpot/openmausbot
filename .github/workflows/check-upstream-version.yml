@@ -2,8 +2,8 @@ name: Check Upstream OpenMausBot Version
 
 on:
   schedule:
-    # Run daily at 09:00 UTC (same time as Dependabot was configured)
-    - cron: '0 9 * * *'
+    # Run nightly at 02:00 UTC (03:00 Zurich CET / 04:00 CEST)
+    - cron: '0 2 * * *'
   workflow_dispatch:
 
 permissions:
@@ -181,24 +181,25 @@ jobs:
             
             // Create PR
             const updateType = isMajor ? 'major' : 'minor/patch';
+            const prBody = `Bumps [ghcr.io/milind-soni/openmausbot](https://github.com/milind-soni/OpenMausBot) from v${currentVersion} to v${latestVersion}.
+            
+            **Update type:** ${updateType}
+            
+            **Digest:** \`${digest}\`
+            
+            **Release notes:** https://github.com/milind-soni/OpenMausBot/releases/tag/v${latestVersion}
+            
+            ---
+            
+            This PR was automatically created by the upstream version checker workflow.${isMajor ? '\n\n⚠️ **This is a major version update and requires manual review before merging.**' : ''}`;
+            
             const { data: pr } = await github.rest.pulls.create({
               owner: context.repo.owner,
               repo: context.repo.repo,
               title: `docker: bump ghcr.io/milind-soni/openmausbot from v${currentVersion} to v${latestVersion}`,
               head: branchName,
               base: 'main',
-              body: `Bumps [ghcr.io/milind-soni/openmausbot](https://github.com/milind-soni/OpenMausBot) from v${currentVersion} to v${latestVersion}.
-
-**Update type:** ${updateType}
-
-**Digest:** \`${digest}\`
-
-**Release notes:** https://github.com/milind-soni/OpenMausBot/releases/tag/v${latestVersion}
-
----
-
-This PR was automatically created by the upstream version checker workflow.${isMajor ? '\n\n⚠️ **This is a major version update and requires manual review before merging.**' : ''}
-`
+              body: prBody
             });
             
             // Add labels
@@ -214,11 +215,14 @@ This PR was automatically created by the upstream version checker workflow.${isM
             // For non-major updates, wait for CI and auto-merge
             if (!isMajor) {
               console.log('Waiting for CI checks to complete before auto-merging...');
+              console.log('Note: PRs from GITHUB_TOKEN do not trigger workflows, so checks may remain empty.');
               
               // Wait for checks to complete (max 15 minutes)
               const maxWaitMinutes = 15;
               const checkInterval = 30000; // 30 seconds
               const maxAttempts = (maxWaitMinutes * 60 * 1000) / checkInterval;
+              let noChecksAttempts = 0;
+              const maxNoChecksAttempts = 4; // Wait up to 2 minutes for checks to appear
               
               for (let i = 0; i < maxAttempts; i++) {
                 // Get latest PR state
@@ -240,6 +244,19 @@ This PR was automatically created by the upstream version checker workflow.${isM
                   ref: prData.head.sha
                 });
                 
+                // Handle empty check_runs (PRs from GITHUB_TOKEN don't trigger workflows)
+                if (checks.check_runs.length === 0) {
+                  noChecksAttempts++;
+                  if (noChecksAttempts >= maxNoChecksAttempts) {
+                    console.log('No checks found after waiting. This is expected for PRs opened with GITHUB_TOKEN.');
+                    console.log('PR will not be auto-merged. Please manually review and merge.');
+                    break;
+                  }
+                  console.log(`No checks found yet (attempt ${noChecksAttempts}/${maxNoChecksAttempts}), waiting...`);
+                  await new Promise(resolve => setTimeout(resolve, checkInterval));
+                  continue;
+                }
+                
                 const allCompleted = checks.check_runs.every(check => check.status === 'completed');
                 const allPassed = checks.check_runs.every(check => 
                   check.status === 'completed' && 
@@ -259,6 +276,7 @@ This PR was automatically created by the upstream version checker workflow.${isM
                 }
                 
                 console.log(`Waiting for checks... (attempt ${i + 1}/${maxAttempts})`);
+                console.log(`Check runs: ${checks.check_runs.length}, Completed: ${allCompleted}, Passed: ${allPassed}, Mergeable: ${prData.mergeable}`);
                 await new Promise(resolve => setTimeout(resolve, checkInterval));
               }
             } else {
