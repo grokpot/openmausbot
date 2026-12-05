@@ -4,7 +4,7 @@ OpenMausBot — an open-source AI bot team (Claude Code, Codex and API-key engin
 
 [![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/deploy/LxzuVp)
 
-This repo packages the official [milind-soni/OpenMausBot](https://github.com/milind-soni/OpenMausBot) server image (`ghcr.io/milind-soni/openmausbot:v0.1.194`, Apache-2.0) for Railway as `ghcr.io/onepush-dev/openmausbot:0.1.194`.
+This repo packages the official [milind-soni/OpenMausBot](https://github.com/milind-soni/OpenMausBot) server image (`ghcr.io/milind-soni/openmausbot:v0.1.195`, Apache-2.0) for Railway as `ghcr.io/onepush-dev/openmausbot:0.1.195`.
 
 ## What's inside
 

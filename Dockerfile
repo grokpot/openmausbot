@@ -1,5 +1,5 @@
 # OpenMausBot on Railway: the official server image (built by upstream CI from
-# milind-soni/OpenMausBot's Dockerfile, tag v0.1.194) plus what upstream's
+# milind-soni/OpenMausBot's Dockerfile, tag v0.1.195) plus what upstream's
 # compose.yaml adds next to it, folded into one container because Railway
 # services cannot share a network namespace:
 #   - Caddy in front (the compose `caddy` service), on Railway's PORT;
@@ -13,7 +13,7 @@
 FROM caddy:2.10.2 AS edge
 RUN cp /usr/bin/caddy /caddy
 
-FROM ghcr.io/milind-soni/openmausbot:v0.1.194@sha256:6045cb74933de51badfd31615f8d76ebcbbf40f200539590cd08be8689b0e5ea
+FROM ghcr.io/milind-soni/openmausbot:v0.1.195@sha256:1736d68109c691e0341629f8bf370ea713eebf56267c26f0a6338ef0311d8455
 USER root
 RUN apt-get update \
  && apt-get install -y --no-install-recommends tini \
