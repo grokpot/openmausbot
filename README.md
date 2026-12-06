@@ -47,17 +47,15 @@ More devices: **Settings → Remote access** (pairing codes) or visit `/_railway
 
 ## Automated Updates
 
-This repo automatically tracks new releases of the upstream `ghcr.io/milind-soni/openmausbot` image. When a new version is released:
+This repo automatically tracks new releases of the upstream `ghcr.io/milind-soni/openmausbot` image. The **upstream checker** (`check-upstream-version.yml`) runs daily at **02:00 UTC** (03:00 Europe/Zurich) and handles the entire update flow:
 
-1. **Upstream checker** (`check-upstream-version.yml`) runs daily at 09:00 UTC, checks for new releases, and opens a PR with the version bump
-2. **Build CI** (`build-pr.yml`) builds the Docker image and runs smoke tests
-3. **Auto-merge** (`auto-merge-dependabot.yml`) automatically merges patch/minor updates once the build passes
-4. **Publish** (`publish-ghcr.yml`) builds and publishes the new image to `ghcr.io/onepush-dev/openmausbot` on merge to `main`
-5. **Railway** rebuilds and redeploys your service automatically on the next push to `main`
+1. Checks for new releases and opens a PR with the version bump (Dockerfile + README)
+2. For **patch/minor** updates: builds the Docker image inline, squash-merges the PR, and deletes the branch—all in the same workflow run
+3. For **major** updates: opens a PR but holds for manual review (not auto-merged)
+4. On merge to `main`, the **publish workflow** (`publish-ghcr.yml`) builds and publishes the new image to `ghcr.io/onepush-dev/openmausbot`
+5. **Railway** auto-deploys every push to `main` (Wait for CI is off)
 
-Major version updates require manual review and are not auto-merged.
-
-> **Note:** This repo uses a custom GitHub Action instead of Dependabot because Dependabot's Docker ecosystem has limitations with GHCR image tracking on forks. The workflow checks the upstream GitHub releases API and opens PRs with the same format and labels that the existing auto-merge workflow expects.
+> **Note:** This repo uses a custom GitHub Action instead of Dependabot because Dependabot's Docker ecosystem has limitations with GHCR image tracking on forks. The workflow checks the upstream GitHub releases API and opens PRs that can be merged automatically for non-major updates.
 
 ### Rolling Back
 
